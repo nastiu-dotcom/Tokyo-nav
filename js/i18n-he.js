@@ -527,6 +527,13 @@ export default {
   "＋ ✈️ Flight": "＋ ✈️ טיסה",
   "＋ 🏨 Stay": "＋ 🏨 לינה",
   "＋ 📌 Note": "＋ 📌 הערה",
+  "📥 Load a trip file": "📥 טעינת קובץ טיול",
+  "Adds the flights, stays and notes in the file. Loading the same file again updates them; what you added yourself stays.": "מוסיף את הטיסות, הלינות וההערות שבקובץ. טעינה חוזרת של אותו קובץ מעדכנת אותן, ומה שהוספתם בעצמכם נשאר.",
+  "Choose the file": "בחירת הקובץ",
+  "…or paste its text here": "…או הדבקת הטקסט שלו כאן",
+  "Add {f} flights, {s} stays and {n} notes to the trip?": "להוסיף לטיול {f} טיסות, {s} לינות ו-{n} הערות?",
+  "This isn't a trip file.": "זה לא קובץ טיול.",
+  "📅 Your Tokyo plan starts on {a}, but you're in Tokyo from {b}.": "📅 תוכנית טוקיו מתחילה ב-{a}, אבל אתם בטוקיו מ-{b}.",
   "Thailand & Japan 2027": "תאילנד ויפן 2027",
   // running costs
   "AI $": "AI $",

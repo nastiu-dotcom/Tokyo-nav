@@ -103,6 +103,12 @@ things to do in Tokyo and get there by train, subway or bus.
   dated while you're still in Thailand**. Trip name, budget (₪80,000) and
   country dates: **✏️ Dates & budget**. Kids see it without prices or
   booking numbers.
+  **📥 Load a trip file** adds many flights, stays and notes at once from a
+  private JSON file: `{"planFrom": "YYYY-MM-DD", "items": [{"id": "12 hex
+  digits", "kind": "flight" | "stay" | "note", …}]}` (fields as in
+  `api/timeline.js`). Same `id` = updated, not doubled; `planFrom` is the first
+  day in Tokyo, so the app offers to move the Tokyo plan there. Keep trip files
+  out of this repository: it is public.
 - **🔒 Family login:** the app, its data and every API need a login (name +
   password). First users: **nastia** (admin), **eden** and **Noam** (kids).
   **Kid accounts** open straight into the kids' view: the shared plan
