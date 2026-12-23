@@ -2,7 +2,7 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
 import { cookieFor, useFakeAuth } from "./helpers.js";
-import { doubleBooked, fixedCosts, itemSegment, missingNights, nextItem, planClashes, segmentFor, status } from "../js/timeline-core.js";
+import { doubleBooked, fixedCosts, itemSegment, missingNights, nextItem, planClashes, planShiftTarget, readTripFile, segmentFor, status } from "../js/timeline-core.js";
 
 useFakeAuth();
 const { default: api, DEFAULT } = await import("../api/timeline.js");
@@ -101,4 +101,35 @@ test("bad input is refused", async () => {
   assert.equal(ok.status, 200);
   assert.deepEqual(ok.body.timeline.segments.map((s) => s.country), ["TH", "JP"], "sorted by date");
   assert.equal(ok.body.timeline.trip.budget, 85000);
+});
+
+test("a trip file adds everything at once, updates on a second load, and is all-or-nothing", async () => {
+  const stay = { id: "0123456789ab", kind: "stay", name: "Ryokan", checkIn: "2027-04-15", checkOut: "2027-04-16", price: 21450, currency: "JPY" };
+  const note = { id: "0123456789ac", kind: "note", title: "Festival", date: "2027-04-14" };
+  const before = (await call("GET")).body.timeline.items.length;
+  const load = (items, cookie = adult) => call("POST", { cookie, body: { action: "import", items, planFrom: "2027-05-03" } });
+  assert.equal((await load([stay, note], kid)).status, 403);
+  assert.equal((await load([])).status, 400);
+  const broken = await load([stay, { ...note, date: "someday" }]);
+  assert.equal(broken.status, 400);
+  assert.equal((await call("GET")).body.timeline.items.length, before, "a broken file changes nothing");
+  await load([stay, note]);
+  const again = (await load([{ ...stay, name: "Ryokan Takayama" }, note])).body.timeline;
+  assert.equal(again.items.length, before + 2, "loading twice doesn't double");
+  assert.equal(again.items.find((x) => x.id === stay.id).name, "Ryokan Takayama");
+  const edited = await call("POST", { body: { action: "trip", trip: { budget: 80000 }, segments: DEFAULT.segments } });
+  assert.equal(edited.body.timeline.trip.planFrom, "2027-05-03", "editing the budget keeps the Tokyo date");
+  assert.equal((await call("GET", { cookie: kid })).body.timeline.items.find((x) => x.id === stay.id).price, undefined);
+});
+
+test("the Tokyo plan moves to the first day in Tokyo, and trip files are checked", () => {
+  const d = doc();
+  d.trip.planFrom = "2027-05-03";
+  assert.deepEqual(planShiftTarget(d, [{ date: "2027-03-31" }, { date: "2027-04-01" }]), { from: "2027-03-31", to: "2027-05-03", days: 33, tokyo: true });
+  assert.equal(planShiftTarget(d, [{ date: "2027-05-03" }]), null);
+  assert.equal(planShiftTarget(d, []), null);
+  assert.equal(planShiftTarget(doc(), [{ date: "2027-03-31" }]).to, "2027-04-01", "no trip file: first day in Japan");
+  assert.equal(readTripFile('{"items":[{"kind":"note"},{"kind":"stay"}]}').stays, 1);
+  assert.throws(() => readTripFile("hello"));
+  assert.throws(() => readTripFile('{"items":[]}'));
 });

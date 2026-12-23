@@ -5,7 +5,7 @@ import { fwd, locale, t, tn } from "./i18n.js";
 import { esc, fmtDate, getJSON, postJSON, store } from "./util.js";
 import {
   COUNTRY, CURRENCY, doubleBooked, fixedCosts, holidayNotes, itemSegment, missingNights, nextItem, nights, planClashes,
-  planShiftTarget, sortItems, startSuggestions, status, tripRange,
+  planShiftTarget, readTripFile, sortItems, startSuggestions, status, tripRange,
 } from "./timeline-core.js";
 
 let doc = store.get("timeline");
@@ -79,7 +79,9 @@ function checks() {
   const shift = planShiftTarget(doc, ctx.planDays());
   if (shift) {
     out.push({
-      html: t("📅 Your Tokyo plan starts on {a}, but you reach Japan on {b}.", { a: fmtDate(shift.from), b: fmtDate(shift.to) }),
+      html: shift.tokyo
+        ? t("📅 Your Tokyo plan starts on {a}, but you're in Tokyo from {b}.", { a: fmtDate(shift.from), b: fmtDate(shift.to) })
+        : t("📅 Your Tokyo plan starts on {a}, but you reach Japan on {b}.", { a: fmtDate(shift.from), b: fmtDate(shift.to) }),
       action: `<button class="small-btn btn btn-primary" type="button" data-jr="shift" data-to="${shift.to}">${t("Move the plan to {d}", { d: fmtDate(shift.to) })}</button>`,
     });
   }
@@ -176,6 +178,7 @@ function listHtml() {
       <button class="btn btn-primary" type="button" data-jr="add" data-kind="stay">${t("＋ 🏨 Stay")}</button>
       <button class="btn btn-secondary" type="button" data-jr="add" data-kind="note">${t("＋ 📌 Note")}</button>
       <button class="btn btn-secondary" type="button" data-jr="trip">${t("✏️ Dates & budget")}</button>
+      <button class="btn btn-secondary" type="button" data-jr="import">${t("📥 Load a trip file")}</button>
     </div>
     <p class="budget">${t("💰 Budget {budget} · booked so far: {booked}", {
       budget: money(doc.trip.budget, doc.trip.currency),
@@ -227,6 +230,13 @@ function formHtml() {
       ${field("title", t("What? (e.g. Songkran festival, pick up rail passes)"), it.title, "text", "required")}
       ${field("date", t("Date"), it.date, "date", "required")}
       ${notesField(it)}${buttons}</form>`;
+  }
+  if (form.kind === "import") {
+    return `<form class="tax-form" data-kind="import">${head(t("📥 Load a trip file"))}
+      <p class="small">${t("Adds the flights, stays and notes in the file. Loading the same file again updates them; what you added yourself stays.")}</p>
+      <label class="label" for="jf-file">${t("Choose the file")}</label><input id="jf-file" name="file" type="file" accept=".json,application/json,text/plain">
+      <label class="label" for="jf-text">${t("…or paste its text here")}</label><textarea id="jf-text" name="text" rows="5" dir="ltr" spellcheck="false"></textarea>
+      ${buttons}</form>`;
   }
   // trip dates & budget
   const segs = [...doc.segments].sort((a, b) => a.from.localeCompare(b.from));
@@ -298,6 +308,7 @@ function onClick(e) {
     case "delete":
       if (confirm(t("Delete this from the trip?"))) send({ action: "remove", id });
       return undefined;
+    case "import": form = { kind: "import" }; renderSheet(); return ctx.sheet.scrollTo(0, 0);
     case "trip": form = { kind: "trip" }; renderSheet(); return ctx.sheet.scrollTo(0, 0);
     case "seg-add": {
       const rows = ctx.sheet.querySelector(".seg-rows");
@@ -347,10 +358,23 @@ async function locate(f) {
   }
 }
 
+async function importFile(f) {
+  try {
+    const file = f.querySelector("[name=file]").files[0];
+    const trip = readTripFile(file ? await file.text() : f.querySelector("[name=text]").value);
+    if (!confirm(t("Add {f} flights, {s} stays and {n} notes to the trip?", { f: trip.flights, s: trip.stays, n: trip.notes }))) return false;
+    return await send({ action: "import", items: trip.items, planFrom: trip.planFrom });
+  } catch {
+    alert(t("This isn't a trip file."));
+    return false;
+  }
+}
+
 function onSubmit(e) {
   e.preventDefault();
   const f = e.target;
   const data = Object.fromEntries(new FormData(f));
+  if (f.dataset.kind === "import") return importFile(f);
   if (f.dataset.kind === "trip") {
     const segments = [...f.querySelectorAll(".seg-row")].map((row) => ({
       id: row.dataset.seg, country: row.querySelector("[name=country]").value,

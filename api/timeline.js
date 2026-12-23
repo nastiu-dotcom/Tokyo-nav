@@ -6,6 +6,8 @@
 //   {action: "item",   item}           add or update a flight / stay / note
 //   {action: "remove", id}             delete one
 //   {action: "trip",   trip, segments} trip title, budget and country dates
+//   {action: "import", items, planFrom} add many at once from a trip file; an item
+//                                      whose id is already here is updated, not doubled
 import { randomBytes } from "node:crypto";
 import { HttpError, areaOf, handleJson } from "../lib/common.js";
 import { kv } from "../lib/kv.js";
@@ -102,6 +104,14 @@ export function cleanTrip(trip, segments) {
   };
 }
 
+/** Items from a trip file: every one is checked before anything is saved. */
+export function cleanImport(items) {
+  if (!Array.isArray(items) || !items.length || items.length > MAX_ITEMS) throw new HttpError(400, "This file has no flights, stays or notes");
+  return items.map((it, i) => {
+    try { return cleanItem(it); } catch (e) { throw new HttpError(400, `Item ${i + 1}: ${e.message}`); }
+  });
+}
+
 /** Kids see the journey, not the money. */
 export function forKids(doc) {
   return {
@@ -135,7 +145,17 @@ export default handleJson(async (req, res, body) => {
   } else if (body.action === "remove") {
     doc.items = doc.items.filter((x) => x.id !== body.id);
   } else if (body.action === "trip") {
+    const { planFrom } = doc.trip;
     Object.assign(doc, cleanTrip(body.trip, body.segments));
+    if (planFrom) doc.trip.planFrom = planFrom;
+  } else if (body.action === "import") {
+    const items = cleanImport(body.items);
+    const planFrom = date(body.planFrom, "Tokyo plan start", false);
+    const byId = new Map(doc.items.map((x) => [x.id, x]));
+    for (const it of items) byId.set(it.id, it);
+    if (byId.size > MAX_ITEMS) throw new HttpError(409, "The timeline is full");
+    doc.items = [...byId.values()];
+    if (planFrom) doc.trip.planFrom = planFrom;
   } else {
     throw new HttpError(400, "Unknown action");
   }

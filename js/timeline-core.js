@@ -132,8 +132,27 @@ export function holidayNotes(doc) {
   return out;
 }
 
-/** The date the Tokyo plan should start on: the first day in Japan (if plan days clash). */
+/**
+ * Reads a trip file: {"items": [flights, stays, notes], "planFrom"?: "YYYY-MM-DD"}.
+ * Returns what's in it, or throws an Error with a text to show.
+ */
+export function readTripFile(text) {
+  let data;
+  try { data = JSON.parse(String(text || "").trim()); } catch { throw new Error("This isn't a trip file."); }
+  const items = Array.isArray(data?.items) ? data.items : [];
+  if (!items.length) throw new Error("This isn't a trip file.");
+  const count = (k) => items.filter((it) => it?.kind === k).length;
+  return { items, planFrom: data.planFrom || "", flights: count("flight"), stays: count("stay"), notes: count("note") };
+}
+
+/**
+ * The date the Tokyo plan should start on: the first day in Tokyo when we know it
+ * (planFrom, from a trip file), otherwise the first day in Japan if plan days clash.
+ */
 export function planShiftTarget(doc, planDays) {
+  const start = (planDays || []).map((d) => d.date).filter(Boolean).sort()[0];
+  const planFrom = doc?.trip?.planFrom;
+  if (planFrom) return start && start < planFrom ? { from: start, to: planFrom, days: daysBetween(start, planFrom), tokyo: true } : null;
   if (!planClashes(doc, planDays).length) return null;
   const jp = [...(doc?.segments || [])].filter((s) => s.country === "JP").sort((a, b) => a.from.localeCompare(b.from))[0];
   const first = (planDays || []).map((d) => d.date).filter(Boolean).sort()[0];
