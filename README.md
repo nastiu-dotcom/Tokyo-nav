@@ -77,6 +77,16 @@ things to do in Tokyo and get there by train, subway or bus.
   to **start each day at the hotel you booked** (📍 find the hotel on the map
   once), and marks **Golden Week** (29 Apr – 5 May). Admins can
   **⬇️ download a backup of everything** (👤 → Manage users).
+- **🗾 Route** (top of 🧳 the whole trip): the trip leg by leg – ✅ booked,
+  ⏳ waiting for confirmation, ⚪ not booked yet, 💭 no plan yet – with the
+  options for each leg (⭐ recommended), prices in **¥ · ₪ · $** (missing
+  currencies worked out from the route's rates and marked ≈), ideas,
+  reminders, and totals for what's booked and what's still to book. Display
+  only – nothing is booked from the app. A Tokyo leg can move the Tokyo plan
+  to its dates. Kids see the route without prices.
+  The route is **not in this (public) repository**: an admin imports a route
+  file once (🧳 → 🗾 → 📥 Import), and it's stored in your Upstash database
+  behind the login. Import an updated file to change it.
 - **💰 Running costs** (admins only: 👤 → 💰 Running costs): everything that can
   cost money, measured by the app itself on every API call and refreshed every
   30 seconds –

@@ -1172,6 +1172,8 @@ els.list.addEventListener("click", (e) => {
     card: $("#journey-card"), sheet: $("#journey"),
     visible: () => state.mode === "trip",
     canEdit: () => !kidMode() && acct?.role !== "kid",
+    isAdmin: () => acct?.role === "admin",
+    toast,
     planDays: () => state.trip.days,
     dayName: (i) => dayName(state.trip.days[i], i),
     onGoToDay: (i) => { state.day = i; state.mode = "trip"; save(); render(); els.planSection.scrollIntoView({ behavior: "smooth" }); },

@@ -638,3 +638,34 @@ body.kid-mode .topbar { background: linear-gradient(135deg, #FDE1EA 0%, #FFE6D2 
 .tl-checks .btn { margin-top: 6px; }
 .wallet-add .two-col > *, .pay-toggle .chip { min-width: 0; }
 .wallet-add input[type="date"] { max-width: 100%; }
+
+/* ---------- 🗾 route ---------- */
+.rt-card { margin: 4px 0 18px; }
+.rt-title { margin: 6px 0 6px; font-size: 1.15rem; }
+.rt-counts { margin-bottom: 8px; }
+.rt-counts .rt-booked { background: color-mix(in srgb, var(--open) 18%, transparent); }
+.rt-counts .rt-waiting { background: #FFF3C4; color: #5C4600; }
+.rt-totals { background: var(--accent); border-radius: 14px; padding: 8px 12px; margin-bottom: 10px; }
+.rt-totals p { margin: 4px 0; font-weight: 600; }
+.rt-totals .small { font-weight: 400; }
+.rt-list { list-style: none; padding: 0; margin: 0; display: flex; flex-direction: column; gap: 10px; }
+.rt-leg { background: var(--card); border: 1px solid var(--line); border-inline-start: 6px solid #B9B4C7; border-radius: 14px; padding: 10px 12px; }
+.rt-leg.rt-booked { border-inline-start-color: var(--open); }
+.rt-leg.rt-waiting { border-inline-start-color: #E0A800; }
+.rt-leg.rt-open { border-inline-start-color: var(--primary); }
+.rt-leg.rt-none { border-inline-start-style: dashed; }
+.rt-head { display: flex; justify-content: space-between; gap: 8px; align-items: baseline; flex-wrap: wrap; }
+.rt-when { font-weight: 700; color: var(--muted); font-size: .9rem; }
+.rt-badge { font-weight: 700; font-size: .85rem; }
+.rt-leg .pname { margin: 2px 0; }
+.rt-price { font-weight: 700; font-variant-numeric: tabular-nums; }
+.rt-opts { list-style: none; padding: 0; margin: 8px 0 0; display: flex; flex-direction: column; gap: 6px; }
+.rt-opts li { display: flex; flex-direction: column; gap: 2px; padding: 8px 10px; border-radius: 12px; background: var(--accent); }
+.rt-opts li.rec { outline: 2px solid var(--primary); }
+.rt-opt-name { font-weight: 700; }
+.rt-ideas { margin: 2px 0 0; padding-inline-start: 1.2em; }
+.rt-todo { margin: 8px 0 0; font-weight: 700; color: #8A4B00; }
+@media (prefers-color-scheme: dark) { .rt-todo { color: #FFC38A; } .rt-counts .rt-waiting { background: #3A3320; color: #FFE9A8; } }
+.rt-import { cursor: pointer; }
+.rt-admin { margin-top: 12px; }
+.rt-admin summary { cursor: pointer; font-weight: 700; min-height: 44px; display: flex; align-items: center; }

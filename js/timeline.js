@@ -1,7 +1,7 @@
 // 🧳 The whole trip: a card at the top of the Trip tab (countdown / day N of M,
 // country bar, what's next, things to check) and a full-screen timeline with
 // flights, stays and notes. Grown-ups edit; kids look (no prices).
-import { fwd, locale, t, tn } from "./i18n.js";
+import { L, fwd, locale, t, tn } from "./i18n.js";
 import { esc, fmtDate, getJSON, postJSON, store } from "./util.js";
 import {
   COUNTRY, CURRENCY, doubleBooked, fixedCosts, holidayNotes, itemSegment, missingNights, nextItem, nights, planClashes,
@@ -28,6 +28,7 @@ export async function initJourney(c) {
   c.card.addEventListener("click", onClick);
   c.sheet.addEventListener("click", onClick);
   c.sheet.addEventListener("submit", onSubmit);
+  c.sheet.addEventListener("change", (e) => { if (e.target.id === "route-file") importRoute(e.target); });
   document.addEventListener("visibilitychange", () => { if (document.visibilityState === "visible") refreshJourney(); });
   renderJourney();
   await refreshJourney();
@@ -76,7 +77,9 @@ function checks() {
       day: c.index,
     });
   }
-  const shift = planShiftTarget(doc, ctx.planDays());
+  // A route with a Tokyo leg knows the real Tokyo dates – its own "move the plan" button wins.
+  const routeHasTokyo = doc.route?.legs?.some((l) => l.link === "tokyo-plan");
+  const shift = routeHasTokyo ? null : planShiftTarget(doc, ctx.planDays());
   if (shift) {
     out.push({
       html: t("📅 Your Tokyo plan starts on {a}, but you reach Japan on {b}.", { a: fmtDate(shift.from), b: fmtDate(shift.to) }),
@@ -120,6 +123,7 @@ function renderCard() {
     <p class="journey-status">${statusLine}</p>
     ${next ? `<p class="small">${t("Next:")} ${headline(next)} · ${whenText(next)}</p>` : canEdit() ? `<p class="small">${t("Add your flights and stays to see what's next.")}</p>` : ""}
     ${todo.length ? `<p class="chip-sm warn-chip">${tn(todo.length, "⚠️ 1 thing to check", "⚠️ {n} things to check")}</p>` : ""}
+    ${doc.route ? `<p class="small">${routeSummary(doc.route)}</p>` : ""}
     <button class="btn btn-secondary full" type="button" data-jr="open">${t("🧳 The whole trip")}</button>`;
 }
 
@@ -157,6 +161,130 @@ function itemHtml(it) {
   </li>`;
 }
 
+/* ---------- 🗾 route (display only) ---------- */
+const STATUS = () => ({
+  booked: ["✅", t("Booked")], waiting: ["⏳", t("Waiting for confirmation")],
+  open: ["⚪", t("Not booked yet")], none: ["💭", t("No plan yet")],
+});
+const KIND_ICON = { stay: "🏨", move: "🚄", car: "🚗", event: "🎏", city: "🗼" };
+
+/** Fill in the missing currencies from the route's rates; derived ones are marked ≈. */
+export function priceTriple(price, rates) {
+  if (!price || !Object.keys(price).length) return null;
+  const out = { ...price }, derived = new Set();
+  if (rates) {
+    const usd = price.usd ?? (price.jpy != null ? price.jpy / rates.jpyPerUsd : price.ils != null ? price.ils / rates.ilsPerUsd : null);
+    if (usd != null) {
+      if (out.usd == null) { out.usd = usd; derived.add("usd"); }
+      if (out.jpy == null) { out.jpy = usd * rates.jpyPerUsd; derived.add("jpy"); }
+      if (out.ils == null) { out.ils = usd * rates.ilsPerUsd; derived.add("ils"); }
+    }
+  }
+  return { ...out, derived };
+}
+function priceText(price, rates) {
+  const p = priceTriple(price, rates);
+  if (!p) return "";
+  const n = (v, unit) => `${unit}${new Intl.NumberFormat(locale(), { maximumFractionDigits: 0 }).format(Math.round(v))}`;
+  return [["jpy", "¥"], ["ils", "₪"], ["usd", "$"]].filter(([k]) => p[k] != null)
+    .map(([k, u]) => `<bdi dir="ltr">${p.derived.has(k) ? "≈" : ""}${n(p[k], u)}</bdi>`).join(" · ");
+}
+/** The price a leg will probably cost: its own price, or its recommended (else first) option. */
+export const legPrice = (l) => (Object.keys(l.price || {}).length ? l.price : (l.options.find((o) => o.recommended) || l.options[0])?.price) || null;
+
+export function routeCounts(route) {
+  const c = { booked: 0, waiting: 0, open: 0, none: 0 };
+  for (const l of route?.legs || []) c[l.status] = (c[l.status] || 0) + 1;
+  return c;
+}
+function routeSummary(route) {
+  const c = routeCounts(route), st = STATUS();
+  return `🗾 ${["booked", "waiting", "open", "none"].filter((k) => c[k]).map((k) => `${st[k][0]} ${c[k]} ${st[k][1].toLowerCase()}`).join(" · ")}`;
+}
+function sumPrices(legs, rates) {
+  const tot = { jpy: 0, ils: 0, usd: 0 };
+  let any = false;
+  for (const l of legs) {
+    const p = priceTriple(legPrice(l), rates);
+    if (!p) continue;
+    any = true;
+    for (const k of ["jpy", "ils", "usd"]) tot[k] += p[k] || 0;
+  }
+  return any ? tot : null;
+}
+const legWhen = (l) => (l.to && l.to !== l.from ? range(l.from, l.to) : fmtDate(l.from));
+
+function legHtml(l, rates, adult) {
+  const [icon, label] = STATUS()[l.status];
+  const ideas = L(l, "ideas") || [];
+  let tokyo = "";
+  if (l.link === "tokyo-plan") {
+    const first = ctx.planDays().map((d) => d.date).filter(Boolean).sort()[0];
+    tokyo = `<div class="row tight">${adult && first && first !== l.from
+      ? `<p class="rt-todo">📅 ${t("The Tokyo plan in the app starts on {a} – the route has Tokyo from {b}.", { a: fmtDate(first), b: fmtDate(l.from) })}</p>
+         <button class="btn btn-primary" type="button" data-jr="shift" data-to="${esc(l.from)}">${t("Move the plan to {d}", { d: fmtDate(l.from) })}</button>`
+      : ""}<button class="btn btn-secondary" type="button" data-jr="day" data-day="0">${t("🗓️ Open the Tokyo plan")}</button></div>`;
+  }
+  return `<li class="rt-leg rt-${l.status}">
+    <div class="rt-head"><span class="rt-when">${legWhen(l)}</span><span class="rt-badge">${icon} ${esc(label)}</span></div>
+    <p class="pname">${KIND_ICON[l.kind] || "📍"} ${esc(L(l, "place"))}</p>
+    ${l.note ? `<p class="small">${esc(L(l, "note"))}</p>` : ""}
+    ${adult && l.price && Object.keys(l.price).length ? `<p class="rt-price">${priceText(l.price, rates)}</p>` : ""}
+    ${l.options.length ? `<ul class="rt-opts">${[...l.options].sort((a, b) => b.recommended - a.recommended).map((o) => `<li class="${o.recommended ? "rec" : ""}">
+        <span class="rt-opt-name">${o.recommended ? "⭐ " : ""}${esc(o.name)}${o.recommended ? ` <span class="chip-sm">${t("recommended")}</span>` : ""}</span>
+        ${(L(o, "tags") || []).map((x) => `<span class="chip-sm">${esc(x)}</span>`).join(" ")}
+        ${adult && o.price && Object.keys(o.price).length ? `<span class="rt-price">${priceText(o.price, rates)}</span>` : ""}
+        ${o.note ? `<span class="small">${esc(L(o, "note"))}</span>` : ""}
+      </li>`).join("")}</ul>` : ""}
+    ${ideas.length ? `<p class="sub">💡 ${t("Ideas")}</p><ul class="rt-ideas">${ideas.map((x) => `<li>${esc(x)}</li>`).join("")}</ul>` : ""}
+    ${l.todo ? `<p class="rt-todo">📌 ${esc(L(l, "todo"))}</p>` : ""}
+    ${tokyo}
+  </li>`;
+}
+
+function routeHtml() {
+  const adult = canEdit();
+  const r = doc.route;
+  const importer = (label) => `<label class="btn btn-secondary full rt-import">${label}<input id="route-file" type="file" accept="application/json,.json" hidden></label>`;
+  if (!r) {
+    return adult && ctx.isAdmin?.() ? `<section class="card rt-card"><h3>🗾 ${t("Route")}</h3>
+      <p class="small">${t("Import a route file (leg by leg: what's booked, what's waiting, options and ideas). It's stored privately on your server, behind the login.")}</p>
+      ${importer(t("📥 Import a route file"))}<p class="small" id="route-msg"></p></section>` : "";
+  }
+  const rates = r.rates;
+  const c = routeCounts(r), st = STATUS();
+  const toBook = sumPrices(r.legs.filter((l) => l.status === "open" || l.status === "waiting"), rates);
+  const booked = sumPrices(r.legs.filter((l) => l.status === "booked"), rates);
+  const money = (tot) => [["jpy", "¥"], ["ils", "₪"], ["usd", "$"]].map(([k, u]) => `<bdi dir="ltr">${u}${new Intl.NumberFormat(locale(), { maximumFractionDigits: 0 }).format(Math.round(tot[k]))}</bdi>`).join(" · ");
+  return `<section class="rt-card">
+    <h3 class="rt-title">🗾 ${esc(L(r, "title"))}${r.who ? ` <span class="small">· ${esc(L(r, "who"))}</span>` : ""}</h3>
+    <div class="chips-sm rt-counts">${["booked", "waiting", "open", "none"].filter((k) => c[k]).map((k) => `<span class="chip-sm rt-${k}">${st[k][0]} ${c[k]} ${esc(st[k][1])}</span>`).join("")}</div>
+    ${adult && (toBook || booked) ? `<div class="rt-totals">
+      ${booked ? `<p>✅ ${t("Booked:")} ${money(booked)}</p>` : ""}
+      ${toBook ? `<p>⚪ ${t("Still to book (recommended options):")} ${money(toBook)}</p>` : ""}
+      <p class="small">${t("Display only – nothing is booked from here.")}${rates ? ` ${t("≈ = worked out at ¥{j} and ₪{i} per $1.", { j: rates.jpyPerUsd, i: rates.ilsPerUsd })}` : ""}</p>
+    </div>` : ""}
+    <ul class="rt-list">${r.legs.map((l) => legHtml(l, rates, adult)).join("")}</ul>
+    ${adult && ctx.isAdmin?.() ? `<details class="rt-admin"><summary>${t("Route file")}</summary>
+      <p class="small">${t("Imported {d}. To change it, import an updated file.", { d: fmtDate(r.imported.slice(0, 10)) })}</p>
+      ${importer(t("📥 Replace with a new route file"))}<p class="small" id="route-msg"></p>
+      <button class="btn btn-secondary full" type="button" data-jr="route-remove">${t("🗑️ Remove the route")}</button></details>` : ""}
+  </section>`;
+}
+
+async function importRoute(input) {
+  const file = input.files?.[0];
+  const msg = ctx.sheet.querySelector("#route-msg");
+  if (!file) return;
+  try {
+    const route = JSON.parse(await file.text());
+    const ok = await send({ action: "route", route });
+    if (ok) ctx.toast?.(t("Route imported ✅"));
+  } catch {
+    if (msg) msg.textContent = t("That file isn't a route file.");
+  }
+}
+
 function listHtml() {
   const adult = canEdit();
   const segs = [...doc.segments].sort((a, b) => a.from.localeCompare(b.from));
@@ -182,6 +310,7 @@ function listHtml() {
       booked: Object.keys(costs).length ? Object.entries(costs).map(([c, n]) => money(n, c)).join(" + ") : money(0, doc.trip.currency),
     })}</p>` : ""}
     ${todo.length ? `<div class="tl-checks"><h3>${t("⚠️ To check")}</h3><ul>${todo.map((c) => `<li>${c.html}${c.day != null ? ` <button class="small-btn btn btn-secondary" type="button" data-jr="day" data-day="${c.day}">${t("Open the day")}</button>` : ""}${c.action ? ` ${c.action}` : ""}</li>`).join("")}</ul></div>` : ""}
+    ${routeHtml()}
     ${segs.map((s) => `<section class="tl-seg" style="${segStyle(s)}">
       <h3 class="tl-seg-head">${segName(s)} <span class="small">${range(s.from, s.to)} · ${tn(nights(s), "1 night", "{n} nights")}</span></h3>
       <ul class="tl-list">${groups.get(s.id).map(itemHtml).join("") || `<li class="hint">${adult ? t("Nothing here yet – add flights and stays above.") : t("Nothing here yet.")}</li>`}</ul>
@@ -315,6 +444,9 @@ function onClick(e) {
     case "day":
       closeSheet();
       return ctx.onGoToDay(Number(b.dataset.day));
+    case "route-remove":
+      if (confirm(t("Remove the route from the app? (You can import the file again.)"))) send({ action: "route", route: null });
+      return undefined;
     case "shift":
       if (confirm(t("Move every dated day of the Tokyo plan so it starts on {d}?", { d: fmtDate(b.dataset.to) }))) { ctx.onShiftPlan(b.dataset.to); renderJourney(); }
       return undefined;
