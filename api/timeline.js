@@ -6,6 +6,9 @@
 //   {action: "item",   item}           add or update a flight / stay / note
 //   {action: "remove", id}             delete one
 //   {action: "trip",   trip, segments} trip title, budget and country dates
+//   {action: "route",  route}          import / replace the 🗾 route (legs: booked / waiting /
+//                                      to book, options with prices, ideas) – display only
+//   {action: "route",  route: null}    remove it
 import { randomBytes } from "node:crypto";
 import { HttpError, areaOf, handleJson } from "../lib/common.js";
 import { kv } from "../lib/kv.js";
@@ -102,12 +105,52 @@ export function cleanTrip(trip, segments) {
   };
 }
 
+/* ---------- 🗾 route: the plan per leg, with what's booked and what's not ---------- */
+export const LEG_KINDS = ["stay", "move", "car", "event", "city"];
+export const STATUSES = ["booked", "waiting", "open", "none"]; // booked · waiting for confirmation · to book · no plan yet
+const num = (v) => (v === undefined || v === null || v === "" ? undefined : Number.isFinite(Number(v)) && Number(v) >= 0 && Number(v) < 1e9 ? Number(v) : undefined);
+const strList = (a, max, len) => (Array.isArray(a) ? a.slice(0, max).map((x) => clip(x, len)).filter(Boolean) : []);
+const prices = (o) => Object.fromEntries([["jpy", num(o?.jpy)], ["ils", num(o?.ils)], ["usd", num(o?.usd)]].filter(([, v]) => v !== undefined));
+const textHe = (he, keys) => (he && typeof he === "object" ? Object.fromEntries(keys.map((k) => [k, Array.isArray(he[k]) ? strList(he[k], 10, 300) : clip(he[k], k === "note" ? 600 : 200)]).filter(([, v]) => v && v.length)) : undefined);
+
+export function cleanRoute(route) {
+  if (!route || typeof route !== "object" || !Array.isArray(route.legs)) throw new HttpError(400, "This isn't a route file");
+  if (JSON.stringify(route).length > 200_000) throw new HttpError(413, "The route file is too big");
+  if (route.legs.length > 60) throw new HttpError(400, "Too many legs");
+  const jpyPerUsd = num(route.rates?.jpyPerUsd), ilsPerUsd = num(route.rates?.ilsPerUsd);
+  return {
+    title: clip(route.title, 80) || "Route", who: clip(route.who, 80),
+    rates: jpyPerUsd && ilsPerUsd ? { jpyPerUsd, ilsPerUsd, note: clip(route.rates.note, 120) } : null,
+    he: textHe(route.he, ["title", "who"]),
+    imported: new Date().toISOString(),
+    legs: route.legs.map((l, i) => {
+      const from = clip(l.from, 10), to = clip(l.to, 10);
+      if (!isDate(from)) throw new HttpError(400, `Leg ${i + 1}: “from” must be a date`);
+      return {
+        id: clip(l.id, 30) || `leg${i + 1}`, from, to: isDate(to) ? to : "",
+        kind: LEG_KINDS.includes(l.kind) ? l.kind : "stay", status: STATUSES.includes(l.status) ? l.status : "open",
+        place: clip(l.place, 80), note: clip(l.note, 600), todo: clip(l.todo, 200), link: clip(l.link, 20),
+        ideas: strList(l.ideas, 10, 300),
+        price: prices(l.price),
+        options: (Array.isArray(l.options) ? l.options.slice(0, 8) : []).map((o) => ({
+          name: clip(o.name, 100), note: clip(o.note, 200), recommended: !!o.recommended,
+          tags: strList(o.tags, 5, 30), price: prices(o.price), he: textHe(o.he, ["note", "tags"]),
+        })).filter((o) => o.name),
+        he: textHe(l.he, ["place", "note", "todo", "ideas"]),
+      };
+    }).sort((a, b) => a.from.localeCompare(b.from)),
+  };
+}
+
+const noPrices = (o) => { const { price, ...rest } = o; return rest; };
+
 /** Kids see the journey, not the money. */
 export function forKids(doc) {
   return {
     ...doc,
     trip: { title: doc.trip.title },
     items: doc.items.map(({ price, currency, booking, ...rest }) => rest),
+    route: doc.route ? { ...doc.route, legs: doc.route.legs.map((l) => ({ ...noPrices(l), options: l.options.map(noPrices) })) } : doc.route,
   };
 }
 
@@ -136,6 +179,8 @@ export default handleJson(async (req, res, body) => {
     doc.items = doc.items.filter((x) => x.id !== body.id);
   } else if (body.action === "trip") {
     Object.assign(doc, cleanTrip(body.trip, body.segments));
+  } else if (body.action === "route") {
+    doc.route = body.route === null ? null : cleanRoute(body.route);
   } else {
     throw new HttpError(400, "Unknown action");
   }
