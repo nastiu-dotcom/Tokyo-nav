@@ -166,7 +166,7 @@ const STATUS = () => ({
   booked: ["✅", t("Booked")], waiting: ["⏳", t("Waiting for confirmation")],
   open: ["⚪", t("Not booked yet")], none: ["💭", t("No plan yet")],
 });
-const KIND_ICON = { stay: "🏨", move: "🚄", car: "🚗", event: "🎏", city: "🗼" };
+const KIND_ICON = { stay: "🏨", move: "🚄", flight: "✈️", car: "🚗", event: "🎏", city: "🗼" };
 
 /** Fill in the missing currencies from the route's rates; derived ones are marked ≈. */
 export function priceTriple(price, rates) {
@@ -237,9 +237,43 @@ function legHtml(l, rates, adult) {
         ${o.note ? `<span class="small">${esc(L(o, "note"))}</span>` : ""}
       </li>`).join("")}</ul>` : ""}
     ${ideas.length ? `<p class="sub">💡 ${t("Ideas")}</p><ul class="rt-ideas">${ideas.map((x) => `<li>${esc(x)}</li>`).join("")}</ul>` : ""}
+    ${adult && l.priceUnknown ? `<p class="small">❔ ${t("Price unknown")}</p>` : ""}
+    ${adult && l.extra ? `<p class="small">➕ ${esc(L(l, "extra"))}</p>` : ""}
+    ${adult && (l.payBy || l.payHow) ? `<p class="small">💳 ${l.payBy ? `${t("Pay by {d}", { d: fmtDate(l.payBy) })}${l.payHow ? " · " : ""}` : ""}${esc(L(l, "payHow") || "")}</p>` : ""}
+    ${l.freeCancelUntil ? `<p class="small">↩️ ${t("Free cancellation until {d}", { d: fmtDate(l.freeCancelUntil) })}</p>` : ""}
     ${l.todo ? `<p class="rt-todo">📌 ${esc(L(l, "todo"))}</p>` : ""}
     ${tokyo}
   </li>`;
+}
+
+/** Budget for the route, all in ¥/₪/$: booked, provisional, estimates (to book), unknown. */
+export function routeBudget(r) {
+  const rates = r.rates;
+  const own = (l) => (l.price && Object.keys(l.price).length ? l.price : null);
+  const pick = (legs, f) => sumPrices(legs.filter((l) => f(l)), rates) || { jpy: 0, ils: 0, usd: 0 };
+  const booked = pick(r.legs.filter((l) => l.status === "booked" && own(l)), () => true);
+  const provisional = pick(r.legs.filter((l) => l.status === "waiting" && own(l)), () => true);
+  const open = r.legs.filter((l) => l.status === "open" || l.status === "none" || (l.status === "waiting" && !own(l)));
+  const estimates = pick(open.filter((l) => legPrice(l)), () => true);
+  const known = { jpy: booked.jpy + provisional.jpy, ils: booked.ils + provisional.ils, usd: booked.usd + provisional.usd };
+  const t0 = priceTriple(r.budget?.target, rates);
+  return {
+    target: t0 && t0.ils != null ? t0 : null, booked, provisional, known, estimates,
+    noQuote: open.filter((l) => !legPrice(l)).length,
+    unknown: r.legs.filter((l) => (l.status === "booked" || l.status === "waiting") && !own(l) && l.priceUnknown),
+  };
+}
+
+/** Payment, cancellation and task due dates, by date. */
+export function routeDates(r, todayIso) {
+  const out = [];
+  for (const l of r.legs || []) {
+    const place = `<bdi>${esc(L(l, "place"))}</bdi>`;
+    if (l.payBy) out.push({ date: l.payBy, html: `💳 ${t("Pay for {p}", { p: place })}${l.payHow ? ` (${esc(L(l, "payHow"))})` : ""}` });
+    if (l.freeCancelUntil) out.push({ date: l.freeCancelUntil, html: `↩️ ${t("Last day to cancel {p} for free", { p: place })}` });
+  }
+  for (const x of r.tasks || []) if (x.due) out.push({ date: x.due, html: `📝 ${esc(L(x, "text"))}` });
+  return out.sort((a, b) => a.date.localeCompare(b.date)).filter((d) => d.date >= (todayIso || ""));
 }
 
 function routeHtml() {
@@ -253,17 +287,39 @@ function routeHtml() {
   }
   const rates = r.rates;
   const c = routeCounts(r), st = STATUS();
-  const toBook = sumPrices(r.legs.filter((l) => l.status === "open" || l.status === "waiting"), rates);
-  const booked = sumPrices(r.legs.filter((l) => l.status === "booked"), rates);
+  const b = routeBudget(r);
+  const booked = b.booked, toBook = b.estimates;
   const money = (tot) => [["jpy", "¥"], ["ils", "₪"], ["usd", "$"]].map(([k, u]) => `<bdi dir="ltr">${u}${new Intl.NumberFormat(locale(), { maximumFractionDigits: 0 }).format(Math.round(tot[k]))}</bdi>`).join(" · ");
+  const ilsN = (n) => `<bdi dir="ltr">₪${new Intl.NumberFormat(locale(), { maximumFractionDigits: 0 }).format(Math.round(n))}</bdi>`;
+  const rateNote = !rates ? "" : rates.ilsPerJpy ? t("≈ = ₪ worked out as ¥ × {i}, $ as ¥ × {u}.", { i: rates.ilsPerJpy, u: rates.usdPerJpy }) : t("≈ = worked out at ¥{j} and ₪{i} per $1.", { j: rates.jpyPerUsd, i: rates.ilsPerUsd });
+  const budgetHtml = !adult ? "" : b.target ? `<div class="rt-totals rt-budget">
+      <h4>💰 ${t("Budget for this route")}</h4>
+      <p>${t("Target:")} ${money(b.target)}</p>
+      <div class="seg-meter" role="img" aria-label="${esc(t("Known costs {k} of the target {t}", { k: Math.round(b.known.ils), t: Math.round(b.target.ils) }))}">
+        <span class="seg booked" style="inline-size:${Math.min(100, (b.booked.ils / b.target.ils) * 100)}%"></span><span class="seg spent" style="inline-size:${Math.min(100, (b.provisional.ils / b.target.ils) * 100)}%"></span><span class="seg est" style="inline-size:${Math.min(100, (b.estimates.ils / b.target.ils) * 100)}%"></span>
+      </div>
+      <ul class="legend"><li><span class="sw booked"></span>${t("Booked")}</li><li><span class="sw spent"></span>${t("Provisional")}</li><li><span class="sw est"></span>${t("Estimates still to book")}</li></ul>
+      <p>✅ ${t("Booked:")} ${money(b.booked)}</p>
+      ${b.provisional.jpy ? `<p>⏳ ${t("Provisional (waiting for confirmation):")} ${money(b.provisional)}</p>` : ""}
+      <p><b>${t("Known costs so far:")} ${money(b.known)}</b></p>
+      ${b.estimates.jpy ? `<p>⚪ ${t("Still to book – estimates where there's a quote:")} ${money(b.estimates)}</p>` : ""}
+      ${b.noQuote ? `<p class="small">${t("{n} more legs have no price yet.", { n: b.noQuote })}</p>` : ""}
+      ${b.unknown.length ? `<p class="small">❔ ${t("Booked, price unknown:")} ${b.unknown.map((l) => esc(L(l, "place"))).join(", ")}</p>` : ""}
+      <p>${t("Left of the target after known costs:")} <b>${ilsN(b.target.ils - b.known.ils)}</b>${b.estimates.jpy ? ` · ${t("after the estimates too:")} <b>${ilsN(b.target.ils - b.known.ils - b.estimates.ils)}</b>` : ""}</p>
+      <p class="small">${t("Display only – nothing is booked or paid from here.")} ${rateNote}</p>
+    </div>` : (toBook || booked) ? `<div class="rt-totals">
+      ${booked ? `<p>✅ ${t("Booked:")} ${money(booked)}</p>` : ""}
+      ${toBook ? `<p>⚪ ${t("Still to book (recommended options):")} ${money(toBook)}</p>` : ""}
+      <p class="small">${t("Display only – nothing is booked from here.")} ${rateNote}</p>
+    </div>` : "";
+  const dates = adult ? routeDates(r, today()) : [];
+  const tasks = adult ? [...(r.tasks || [])].sort((a, b2) => (b2.urgent - a.urgent) || (a.due || "9999").localeCompare(b2.due || "9999")) : [];
+  const datesHtml = dates.length ? `<div class="rt-dates"><h4>📅 ${t("Coming up: payments and cancellation dates")}</h4><ul>${dates.map((d) => `<li class="${d.date < today() ? "past" : ""}"><b>${fmtDate(d.date)}</b> · ${d.html}</li>`).join("")}</ul></div>` : "";
+  const tasksHtml = tasks.length ? `<div class="rt-tasks"><h4>📝 ${t("What's left ({n})", { n: tasks.length })}</h4><ul>${tasks.map((x) => `<li class="${x.urgent ? "urgent" : ""}">${x.urgent ? `<span class="chip-sm rt-urgent">⚠️ ${t("urgent")}</span> ` : ""}${esc(L(x, "text"))}${x.due ? ` <span class="small">· ${t("by {d}", { d: fmtDate(x.due) })}</span>` : ""}</li>`).join("")}</ul></div>` : "";
   return `<section class="rt-card">
     <h3 class="rt-title">🗾 ${esc(L(r, "title"))}${r.who ? ` <span class="small">· ${esc(L(r, "who"))}</span>` : ""}</h3>
     <div class="chips-sm rt-counts">${["booked", "waiting", "open", "none"].filter((k) => c[k]).map((k) => `<span class="chip-sm rt-${k}">${st[k][0]} ${c[k]} ${esc(st[k][1])}</span>`).join("")}</div>
-    ${adult && (toBook || booked) ? `<div class="rt-totals">
-      ${booked ? `<p>✅ ${t("Booked:")} ${money(booked)}</p>` : ""}
-      ${toBook ? `<p>⚪ ${t("Still to book (recommended options):")} ${money(toBook)}</p>` : ""}
-      <p class="small">${t("Display only – nothing is booked from here.")}${rates ? ` ${t("≈ = worked out at ¥{j} and ₪{i} per $1.", { j: rates.jpyPerUsd, i: rates.ilsPerUsd })}` : ""}</p>
-    </div>` : ""}
+    ${budgetHtml}${tasksHtml}${datesHtml}
     <ul class="rt-list">${r.legs.map((l) => legHtml(l, rates, adult)).join("")}</ul>
     ${adult && ctx.isAdmin?.() ? `<details class="rt-admin"><summary>${t("Route file")}</summary>
       <p class="small">${t("Imported {d}. To change it, import an updated file.", { d: fmtDate(r.imported.slice(0, 10)) })}</p>

@@ -47,7 +47,40 @@ export function cleanExpense(e, rates, by) {
 }
 
 /** Flights and stays with a price in the timeline, in ₪ (counted as already spent). */
+const ROUTE_CATEGORY = { flight: "flights", stay: "stay", city: "stay", car: "transport", move: "transport", event: "fun" };
+
+/** ₪ for a route price ({jpy, ils, usd}): the given ₪, else the day's rates, else the route's own rates. */
+function routeIls(price, rates, routeRates) {
+  if (price.ils != null) return price.ils;
+  if (price.jpy != null) {
+    const r = rates.ilsPer.JPY || (routeRates?.ilsPerUsd && routeRates.jpyPerUsd ? routeRates.ilsPerUsd / routeRates.jpyPerUsd : 0);
+    return r ? price.jpy * r : null;
+  }
+  if (price.usd != null) {
+    const r = rates.ilsPer.USD || routeRates?.ilsPerUsd;
+    return r ? price.usd * r : null;
+  }
+  return null;
+}
+
+/** Booked (and provisional) route legs with a price – counted as already spent. */
+export function bookedFromRoute(route, rates) {
+  return (route?.legs || []).filter((l) => (l.status === "booked" || l.status === "waiting") && l.price && Object.keys(l.price).length).map((l) => {
+    const ils = routeIls(l.price, rates, route.rates);
+    const [cur, amount] = l.price.jpy != null ? ["JPY", l.price.jpy] : l.price.usd != null ? ["USD", l.price.usd] : ["ILS", l.price.ils];
+    return {
+      id: `route-${l.id}`, kind: l.kind, label: l.place, date: l.from, price: amount, currency: cur,
+      ils: ils != null ? round2(ils) : null, category: ROUTE_CATEGORY[l.kind] || "other",
+      provisional: l.status === "waiting", source: "route",
+    };
+  });
+}
+
 export function bookedFromTimeline(timeline, rates) {
+  return [...bookedFromTimelineItems(timeline, rates), ...bookedFromRoute(timeline?.route, rates)];
+}
+
+function bookedFromTimelineItems(timeline, rates) {
   return (timeline?.items || []).filter((it) => it.price != null && it.price !== "" && (it.kind === "flight" || it.kind === "stay")).map((it) => {
     const rate = (it.currency || "ILS") === "ILS" ? 1 : rates.ilsPer[it.currency];
     return {

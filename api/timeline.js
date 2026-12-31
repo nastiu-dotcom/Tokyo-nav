@@ -106,7 +106,7 @@ export function cleanTrip(trip, segments) {
 }
 
 /* ---------- 🗾 route: the plan per leg, with what's booked and what's not ---------- */
-export const LEG_KINDS = ["stay", "move", "car", "event", "city"];
+export const LEG_KINDS = ["stay", "move", "flight", "car", "event", "city"];
 export const STATUSES = ["booked", "waiting", "open", "none"]; // booked · waiting for confirmation · to book · no plan yet
 const num = (v) => (v === undefined || v === null || v === "" ? undefined : Number.isFinite(Number(v)) && Number(v) >= 0 && Number(v) < 1e9 ? Number(v) : undefined);
 const strList = (a, max, len) => (Array.isArray(a) ? a.slice(0, max).map((x) => clip(x, len)).filter(Boolean) : []);
@@ -117,10 +117,19 @@ export function cleanRoute(route) {
   if (!route || typeof route !== "object" || !Array.isArray(route.legs)) throw new HttpError(400, "This isn't a route file");
   if (JSON.stringify(route).length > 200_000) throw new HttpError(413, "The route file is too big");
   if (route.legs.length > 60) throw new HttpError(400, "Too many legs");
-  const jpyPerUsd = num(route.rates?.jpyPerUsd), ilsPerUsd = num(route.rates?.ilsPerUsd);
+  // Rates: per $1 (jpyPerUsd, ilsPerUsd) or per ¥1 (ilsPerJpy, usdPerJpy – e.g. ₪ ≈ ¥ × 0.0204).
+  const r0 = route.rates || {};
+  let jpyPerUsd = num(r0.jpyPerUsd), ilsPerUsd = num(r0.ilsPerUsd);
+  const ilsPerJpy = num(r0.ilsPerJpy), usdPerJpy = num(r0.usdPerJpy);
+  if (ilsPerJpy && usdPerJpy) { jpyPerUsd = 1 / usdPerJpy; ilsPerUsd = ilsPerJpy / usdPerJpy; }
+  const date = (v) => (isDate(clip(v, 10)) ? clip(v, 10) : "");
   return {
     title: clip(route.title, 80) || "Route", who: clip(route.who, 80),
-    rates: jpyPerUsd && ilsPerUsd ? { jpyPerUsd, ilsPerUsd, note: clip(route.rates.note, 120) } : null,
+    rates: jpyPerUsd && ilsPerUsd ? { jpyPerUsd, ilsPerUsd, ...(ilsPerJpy && usdPerJpy ? { ilsPerJpy, usdPerJpy } : {}), note: clip(r0.note, 120) } : null,
+    budget: route.budget ? { target: prices(route.budget.target) } : null,
+    tasks: (Array.isArray(route.tasks) ? route.tasks.slice(0, 40) : []).map((t) => ({
+      text: clip(t.text, 200), urgent: !!t.urgent, due: date(t.due), leg: clip(t.leg, 30), he: textHe(t.he, ["text"]),
+    })).filter((t) => t.text),
     he: textHe(route.he, ["title", "who"]),
     imported: new Date().toISOString(),
     legs: route.legs.map((l, i) => {
@@ -130,19 +139,21 @@ export function cleanRoute(route) {
         id: clip(l.id, 30) || `leg${i + 1}`, from, to: isDate(to) ? to : "",
         kind: LEG_KINDS.includes(l.kind) ? l.kind : "stay", status: STATUSES.includes(l.status) ? l.status : "open",
         place: clip(l.place, 80), note: clip(l.note, 600), todo: clip(l.todo, 200), link: clip(l.link, 20),
+        priceUnknown: !!l.priceUnknown, extra: clip(l.extra, 200),
+        payBy: date(l.payBy), payHow: clip(l.payHow, 120), freeCancelUntil: date(l.freeCancelUntil),
         ideas: strList(l.ideas, 10, 300),
         price: prices(l.price),
         options: (Array.isArray(l.options) ? l.options.slice(0, 8) : []).map((o) => ({
           name: clip(o.name, 100), note: clip(o.note, 200), recommended: !!o.recommended,
           tags: strList(o.tags, 5, 30), price: prices(o.price), he: textHe(o.he, ["note", "tags"]),
         })).filter((o) => o.name),
-        he: textHe(l.he, ["place", "note", "todo", "ideas"]),
+        he: textHe(l.he, ["place", "note", "todo", "ideas", "extra", "payHow"]),
       };
     }).sort((a, b) => a.from.localeCompare(b.from)),
   };
 }
 
-const noPrices = (o) => { const { price, ...rest } = o; return rest; };
+const noPrices = (o) => { const { price, extra, payBy, payHow, ...rest } = o; return rest; };
 
 /** Kids see the journey, not the money. */
 export function forKids(doc) {
@@ -150,7 +161,10 @@ export function forKids(doc) {
     ...doc,
     trip: { title: doc.trip.title },
     items: doc.items.map(({ price, currency, booking, ...rest }) => rest),
-    route: doc.route ? { ...doc.route, legs: doc.route.legs.map((l) => ({ ...noPrices(l), options: l.options.map(noPrices) })) } : doc.route,
+    route: doc.route ? {
+      ...doc.route, budget: null, tasks: [],
+      legs: doc.route.legs.map((l) => ({ ...noPrices(l), he: l.he && { place: l.he.place, note: l.he.note, todo: l.he.todo, ideas: l.he.ideas }, options: l.options.map(noPrices) })),
+    } : doc.route,
   };
 }
 
