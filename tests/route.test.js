@@ -81,3 +81,55 @@ test("grown-ups import the route; kids see it without prices; it can be removed"
   const removed = await call("POST", { body: { action: "route", route: null } });
   assert.equal(removed.body.timeline.route, null);
 });
+
+test("route budget: target, booked, provisional, estimates, unknown; dates; ¥-based rates", async () => {
+  const { routeBudget, routeDates } = await import("../js/timeline.js");
+  const r = cleanRoute({
+    rates: { ilsPerJpy: 0.02, usdPerJpy: 0.0065 }, budget: { target: { ils: 10000 } },
+    tasks: [{ text: "Pay the inn", due: "2030-01-20", urgent: true }, { text: "Insurance" }, { text: "" }],
+    legs: [
+      { id: "f", from: "2030-04-01", kind: "flight", status: "booked", place: "Flight", priceUnknown: true },
+      { id: "a", from: "2030-04-01", to: "2030-04-03", status: "booked", place: "Inn A", price: { jpy: 50000 }, freeCancelUntil: "2030-03-25", payHow: "At check-in" },
+      { id: "b", from: "2030-04-03", to: "2030-04-05", status: "waiting", place: "Inn B", price: { jpy: 30000 }, payBy: "2030-01-20" },
+      { id: "c", from: "2030-04-05", to: "2030-04-07", status: "open", place: "Town C", options: [{ name: "C1", price: { jpy: 40000 } }] },
+      { id: "d", from: "2030-04-07", status: "open", place: "Town D" },
+    ],
+  });
+  assert.equal(r.tasks.length, 2, "empty tasks dropped");
+  assert.ok(Math.abs(r.rates.jpyPerUsd - 153.846) < 0.01);
+  const b = routeBudget(r);
+  assert.equal(Math.round(b.booked.jpy), 50000);
+  assert.equal(Math.round(b.booked.ils), 1000, "¥50,000 × 0.02");
+  assert.equal(Math.round(b.provisional.jpy), 30000);
+  assert.equal(Math.round(b.known.ils), 1600);
+  assert.equal(Math.round(b.estimates.jpy), 40000);
+  assert.equal(b.noQuote, 1);
+  assert.deepEqual(b.unknown.map((l) => l.id), ["f"]);
+  assert.equal(b.target.ils, 10000);
+  const dates = routeDates(r, "2030-01-01").map((d) => d.date);
+  assert.deepEqual(dates, ["2030-01-20", "2030-01-20", "2030-03-25"]);
+  assert.deepEqual(routeDates(r, "2030-02-01").map((d) => d.date), ["2030-03-25"], "past dates drop off");
+});
+
+test("kids don't get the budget, tasks or payment details; the Wallet counts booked route costs", async () => {
+  const { bookedFromTimeline } = await import("../api/wallet.js");
+  const route = cleanRoute({
+    rates: { ilsPerJpy: 0.02, usdPerJpy: 0.0065 }, budget: { target: { ils: 10000 } }, tasks: [{ text: "Pay the inn" }],
+    legs: [
+      { id: "a", from: "2030-04-01", status: "booked", kind: "flight", place: "Flight A", price: { jpy: 40000 } },
+      { id: "b", from: "2030-04-02", status: "waiting", place: "Inn B", price: { jpy: 30000 }, payBy: "2030-01-20", extra: "maybe +¥2,000" },
+      { id: "c", from: "2030-04-03", status: "open", place: "Inn C", price: { jpy: 99000 } },
+    ],
+  });
+  await call("POST", { body: { action: "route", route } });
+  const k = (await call("GET", { cookie: kid })).body.timeline.route;
+  assert.equal(k.budget, null);
+  assert.deepEqual(k.tasks, []);
+  assert.equal(k.legs[1].payBy, undefined);
+  assert.equal(k.legs[1].extra, undefined);
+
+  const booked = bookedFromTimeline({ items: [], route }, { ilsPer: { ILS: 1, JPY: 0.025 } });
+  assert.deepEqual(booked.map((x) => [x.id, x.category, x.ils, !!x.provisional]), [["route-a", "flights", 1000, false], ["route-b", "stay", 750, true]], "live rate wins; open legs don't count");
+  const noLive = bookedFromTimeline({ items: [], route }, { ilsPer: { ILS: 1 } });
+  assert.equal(noLive[0].ils, 800, "falls back to the route's own rate");
+});

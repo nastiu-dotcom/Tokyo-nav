@@ -669,3 +669,15 @@ body.kid-mode .topbar { background: linear-gradient(135deg, #FDE1EA 0%, #FFE6D2 
 .rt-import { cursor: pointer; }
 .rt-admin { margin-top: 12px; }
 .rt-admin summary { cursor: pointer; font-weight: 700; min-height: 44px; display: flex; align-items: center; }
+.rt-budget h4, .rt-tasks h4, .rt-dates h4 { margin: 4px 0 6px; font-size: 1rem; }
+.rt-budget .seg-meter { background: var(--track, #cde2fb); }
+.seg-meter .seg.est, .sw.est { background: repeating-linear-gradient(135deg, #9ec5f4 0 4px, #cde2fb 4px 8px); }
+.rt-tasks, .rt-dates { background: var(--card); border: 1px solid var(--line); border-radius: 14px; padding: 8px 12px; margin-bottom: 10px; }
+.rt-tasks ul, .rt-dates ul { margin: 0; padding-inline-start: 1.2em; }
+.rt-tasks li, .rt-dates li { margin: 5px 0; }
+.rt-tasks li.urgent { font-weight: 700; }
+.chip-sm.rt-urgent { background: #FDE1EA; color: #A3204F; }
+@media (prefers-color-scheme: dark) { .chip-sm.rt-urgent { background: #3A2436; color: #FFB3CB; } }
+.rt-budget .seg.booked, .rt-budget .sw.booked { background: #6250d6; }
+.rt-budget .seg.spent, .rt-budget .sw.spent { background: #eb6834; }
+@media (prefers-color-scheme: dark) { .rt-budget .seg.booked, .rt-budget .sw.booked { background: #9085e9; } .rt-budget .seg.spent, .rt-budget .sw.spent { background: #d95926; } }

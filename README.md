@@ -84,6 +84,12 @@ things to do in Tokyo and get there by train, subway or bus.
   reminders, and totals for what's booked and what's still to book. Display
   only – nothing is booked from the app. A Tokyo leg can move the Tokyo plan
   to its dates. Kids see the route without prices.
+  With a `budget.target` the route shows **💰 a budget panel** (booked,
+  provisional, estimates still to book, unknown prices, what's left of the
+  target), a **📝 "what's left" task list**, and **📅 payment and free-
+  cancellation dates**. Booked and provisional route costs also count as
+  *booked* in 💰 Wallet. Kids get none of the money, tasks or payment
+  details – keep amounts in `price` / `extra`, not in notes.
   The route is **not in this (public) repository**: an admin imports a route
   file once (🧳 → 🗾 → 📥 Import), and it's stored in your Upstash database
   behind the login. Import an updated file to change it.
